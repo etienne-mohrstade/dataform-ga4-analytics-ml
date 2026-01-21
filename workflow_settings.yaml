@@ -1,0 +1,11 @@
+defaultProject: etienne-testprojekt
+defaultLocation: EU
+defaultDataset: ga4_transformed
+defaultAssertionDataset: dataform_ga4_assertions
+dataformCoreVersion: 3.0.37
+
+vars:
+    ga4Project: ga4export-383611
+    ga4Dataset: analytics_282685011
+    lookbackDays: "90"
+    numClusters: "5"

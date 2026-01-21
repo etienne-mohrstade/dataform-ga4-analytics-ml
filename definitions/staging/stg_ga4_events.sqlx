@@ -1,0 +1,57 @@
+
+config {
+  type: "table",
+  dataset: constants.STAGING_DATASET,
+  description: "Flattened GA4 events - Basis für Transformationen",
+  tags: ["staging", "daily"],
+  
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["user_pseudo_id", "event_name"]
+  }
+}
+
+SELECT
+  PARSE_DATE('%Y%m%d', event_date) AS event_date,
+  TIMESTAMP_MICROS(event_timestamp) AS event_timestamp,
+  event_name,
+  user_pseudo_id,
+  user_id,
+  ${ga4_helpers.extractEventParam("ga_session_id", "int")} AS session_id,
+  ${ga4_helpers.extractEventParam("ga_session_number", "int")} AS session_number,
+  ${ga4_helpers.extractEventParam("engagement_time_msec", "int")} AS engagement_time_msec,
+  ${ga4_helpers.extractEventParam("session_engaged", "string")} AS session_engaged,
+  ${ga4_helpers.extractEventParam("page_location", "string")} AS page_location,
+  ${ga4_helpers.extractEventParam("page_title", "string")} AS page_title,
+  ${ga4_helpers.extractEventParam("page_referrer", "string")} AS page_referrer,
+  traffic_source.source AS traffic_source,
+  traffic_source.medium AS traffic_medium,
+  traffic_source.name AS traffic_campaign,
+  ${ga4_helpers.extractEventParam("source", "string")} AS event_source,
+  ${ga4_helpers.extractEventParam("medium", "string")} AS event_medium,
+  ${ga4_helpers.extractEventParam("campaign", "string")} AS event_campaign,
+  ${ga4_helpers.extractEventParam("currency", "string")} AS currency,
+  ${ga4_helpers.extractEventParam("value", "double")} AS event_value,
+  ecommerce.purchase_revenue AS purchase_revenue,
+  ecommerce.total_item_quantity AS total_item_quantity,
+  ecommerce.transaction_id AS transaction_id,
+  device.category AS device_category,
+  device.operating_system AS operating_system,
+  device.operating_system_version AS os_version,
+  device.web_info.browser AS browser,
+  device.web_info.browser_version AS browser_version,
+  device.language AS device_language,
+  device.is_limited_ad_tracking AS is_limited_ad_tracking,
+  geo.continent AS continent,
+  geo.country AS country,
+  geo.region AS region,
+  geo.city AS city,
+  items,
+  event_bundle_sequence_id,
+  stream_id,
+  platform
+FROM 
+  `${dataform.projectConfig.vars.ga4Project}.${dataform.projectConfig.vars.ga4Dataset}.events_*`
+WHERE
+  ${ga4_helpers.dateRangeFilter(dataform.projectConfig.vars.lookbackDays)}
+
