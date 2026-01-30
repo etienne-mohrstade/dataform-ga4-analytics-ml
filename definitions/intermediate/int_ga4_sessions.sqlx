@@ -1,0 +1,97 @@
+
+config {
+  type: "table",
+  dataset: constants.INTERMEDIATE_DATASET,
+  description: "Sessionized GA4 data - eine Zeile pro Session",
+  tags: ["intermediate", "daily"],
+  
+  bigquery: {
+    partitionBy: "session_date",
+    clusterBy: ["user_pseudo_id"]
+  }
+}
+
+WITH session_events AS (
+  SELECT
+    *,
+    FIRST_VALUE(traffic_source IGNORE NULLS) OVER (
+      PARTITION BY user_pseudo_id, session_id 
+      ORDER BY event_timestamp
+      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+    ) AS first_traffic_source,
+    
+    FIRST_VALUE(traffic_medium IGNORE NULLS) OVER (
+      PARTITION BY user_pseudo_id, session_id 
+      ORDER BY event_timestamp
+      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+    ) AS first_traffic_medium,
+    
+    FIRST_VALUE(traffic_campaign IGNORE NULLS) OVER (
+      PARTITION BY user_pseudo_id, session_id 
+      ORDER BY event_timestamp
+      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+    ) AS first_traffic_campaign,
+    
+    FIRST_VALUE(page_location IGNORE NULLS) OVER (
+      PARTITION BY user_pseudo_id, session_id 
+      ORDER BY event_timestamp
+      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+    ) AS landing_page,
+    
+    LAST_VALUE(page_location IGNORE NULLS) OVER (
+      PARTITION BY user_pseudo_id, session_id 
+      ORDER BY event_timestamp
+      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+    ) AS exit_page
+
+  FROM 
+    ${ref("stg_ga4_events")}
+  WHERE session_id IS NOT NULL
+    AND user_pseudo_id IS NOT NULL
+)
+
+SELECT
+  CONCAT(user_pseudo_id, '-', CAST(session_id AS STRING)) AS unique_session_id,
+  user_pseudo_id,
+  session_id,
+  MAX(session_number) AS session_number,
+  MIN(event_date) AS session_date,
+  MIN(event_timestamp) AS session_start,
+  MAX(event_timestamp) AS session_end,
+  TIMESTAMP_DIFF(
+    MAX(event_timestamp), 
+    MIN(event_timestamp), 
+    SECOND
+  ) AS session_duration_seconds,
+  SUM(COALESCE(engagement_time_msec, 0)) / 1000 AS engagement_seconds,
+  COUNT(*) AS total_events,
+  COUNTIF(event_name = 'page_view') AS pageviews,
+  COUNTIF(event_name = 'scroll') AS scroll_events,
+  COUNTIF(event_name = 'click') AS click_events,
+  COUNTIF(event_name = 'view_item') AS product_views,
+  COUNTIF(event_name = 'add_to_cart') AS add_to_cart_events,
+  COUNTIF(event_name = 'begin_checkout') AS begin_checkout_events,
+  COUNTIF(event_name = 'purchase') AS purchases, 
+  SUM(COALESCE(purchase_revenue, 0)) AS session_revenue,
+  SUM(COALESCE(total_item_quantity, 0)) AS items_purchased,
+  MAX(CASE WHEN event_name = 'purchase' THEN 1 ELSE 0 END) AS has_purchase,
+  MAX(CASE WHEN event_name = 'begin_checkout' THEN 1 ELSE 0 END) AS has_checkout,
+  MAX(CASE WHEN event_name = 'add_to_cart' THEN 1 ELSE 0 END) AS has_add_to_cart,
+  MAX(CASE WHEN session_engaged = '1' THEN 1 ELSE 0 END) AS is_engaged_session,
+  ANY_VALUE(first_traffic_source) AS traffic_source,
+  ANY_VALUE(first_traffic_medium) AS traffic_medium,
+  ANY_VALUE(first_traffic_campaign) AS traffic_campaign,
+  ANY_VALUE(device_category) AS device_category,
+  ANY_VALUE(operating_system) AS operating_system,
+  ANY_VALUE(browser) AS browser,
+  ANY_VALUE(country) AS country,
+  ANY_VALUE(city) AS city,
+  ANY_VALUE(landing_page) AS landing_page,
+  ANY_VALUE(exit_page) AS exit_page,
+  ${ga4_helpers.channelGrouping("ANY_VALUE(first_traffic_source)", "ANY_VALUE(first_traffic_medium)")} AS channel_grouping,
+  ${ga4_helpers.engagementScore()} AS engagement_score
+FROM 
+  session_events
+GROUP BY
+  user_pseudo_id,
+  session_id
