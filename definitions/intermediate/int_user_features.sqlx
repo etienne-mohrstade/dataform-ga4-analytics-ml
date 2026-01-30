@@ -1,0 +1,122 @@
+
+config {
+  type: "table",
+  dataset: constants.INTERMEDIATE_DATASET,
+  description: "User-level features für ML - eine Zeile pro User",
+  tags: ["intermediate", "daily", "ml_input"],
+  
+  bigquery: {
+    clusterBy: ["user_pseudo_id"]
+  }
+}
+
+WITH user_session_stats AS (
+  SELECT
+    user_pseudo_id,
+    COUNT(*) AS total_sessions,
+    COUNT(DISTINCT session_date) AS active_days,
+    MIN(session_date) AS first_visit_date,
+    MAX(session_date) AS last_visit_date,
+    DATE_DIFF(CURRENT_DATE(), MAX(session_date), DAY) AS days_since_last_visit,
+    DATE_DIFF(MAX(session_date), MIN(session_date), DAY) AS customer_lifespan_days,
+    SUM(pageviews) AS total_pageviews,
+    AVG(pageviews) AS avg_pageviews_per_session,
+    SUM(engagement_seconds) AS total_engagement_seconds,
+    AVG(engagement_seconds) AS avg_engagement_seconds,
+    AVG(session_duration_seconds) AS avg_session_duration,
+    SUM(engagement_score) AS total_engagement_score,
+    AVG(engagement_score) AS avg_engagement_score,
+    SUM(product_views) AS total_product_views,
+    SUM(add_to_cart_events) AS total_add_to_cart,
+    SUM(begin_checkout_events) AS total_checkouts_started,
+    SUM(purchases) AS total_purchases,
+    SUM(session_revenue) AS total_revenue,
+    AVG(CASE WHEN purchases > 0 THEN session_revenue END) AS avg_order_value,
+    SAFE_DIVIDE(SUM(add_to_cart_events), SUM(product_views)) AS view_to_cart_rate,
+    SAFE_DIVIDE(SUM(purchases), SUM(add_to_cart_events)) AS cart_to_purchase_rate,
+    SAFE_DIVIDE(SUM(purchases), COUNT(*)) AS session_conversion_rate,
+    SUM(is_engaged_session) AS engaged_sessions,
+    SAFE_DIVIDE(SUM(is_engaged_session), COUNT(*)) AS engaged_session_rate,
+    COUNTIF(device_category = 'mobile') AS mobile_sessions,
+    COUNTIF(device_category = 'desktop') AS desktop_sessions,
+    COUNTIF(device_category = 'tablet') AS tablet_sessions,
+    SAFE_DIVIDE(COUNTIF(device_category = 'mobile'), COUNT(*)) AS mobile_share,
+    COUNTIF(channel_grouping = 'Organic Search') AS organic_sessions,
+    COUNTIF(channel_grouping = 'Direct') AS direct_sessions,
+    COUNTIF(channel_grouping = 'Paid Search') AS paid_sessions,
+    SAFE_DIVIDE(COUNTIF(channel_grouping = 'Organic Search'), COUNT(*)) AS organic_share,
+    SAFE_DIVIDE(COUNTIF(channel_grouping = 'Direct'), COUNT(*)) AS direct_share
+  FROM 
+    ${ref("int_ga4_sessions")}
+  GROUP BY 
+    user_pseudo_id
+),
+
+user_visit_pattern AS (
+  SELECT
+    user_pseudo_id,
+    STDDEV(days_between_visits) AS visit_regularity
+  FROM (
+    SELECT
+      user_pseudo_id,
+      session_date,
+      DATE_DIFF(
+        session_date, 
+        LAG(session_date) OVER (PARTITION BY user_pseudo_id ORDER BY session_date),
+        DAY
+      ) AS days_between_visits
+    FROM ${ref("int_ga4_sessions")}
+  )
+  WHERE days_between_visits IS NOT NULL
+  GROUP BY user_pseudo_id
+)
+
+SELECT
+  s.user_pseudo_id,
+  s.total_sessions,
+  s.active_days,
+  COALESCE(s.customer_lifespan_days, 0) AS customer_lifespan_days,
+  s.days_since_last_visit,
+  COALESCE(s.avg_pageviews_per_session, 0) AS avg_pageviews_per_session,
+  COALESCE(s.avg_engagement_seconds, 0) AS avg_engagement_seconds,
+  COALESCE(s.avg_engagement_score, 0) AS avg_engagement_score,
+  COALESCE(s.engaged_session_rate, 0) AS engaged_session_rate,
+  COALESCE(s.total_revenue, 0) AS total_revenue,
+  COALESCE(s.total_purchases, 0) AS total_purchases,
+  COALESCE(s.avg_order_value, 0) AS avg_order_value,
+  COALESCE(s.view_to_cart_rate, 0) AS view_to_cart_rate,
+  COALESCE(s.cart_to_purchase_rate, 0) AS cart_to_purchase_rate,
+  COALESCE(s.mobile_share, 0) AS mobile_share,
+  COALESCE(s.organic_share, 0) AS organic_share,
+  COALESCE(s.direct_share, 0) AS direct_share,
+  COALESCE(v.visit_regularity, 0) AS visit_regularity,
+  s.first_visit_date,
+  s.last_visit_date,
+  s.total_pageviews,
+  s.total_engagement_seconds,
+  s.total_product_views,
+  s.total_add_to_cart,
+  s.total_checkouts_started,
+  CASE 
+    WHEN s.total_purchases > 0 THEN TRUE 
+    ELSE FALSE 
+  END AS is_buyer, 
+  CASE
+    WHEN s.days_since_last_visit <= 7 THEN 'Active'
+    WHEN s.days_since_last_visit <= 30 THEN 'Warm'
+    WHEN s.days_since_last_visit <= 60 THEN 'Cooling'
+    ELSE 'Cold'
+  END AS recency_segment,
+  CASE
+    WHEN s.total_revenue > ${constants.HIGH_VALUE_THRESHOLD} THEN 'High Value'
+    WHEN s.total_revenue > ${constants.MEDIUM_VALUE_THRESHOLD} THEN 'Medium Value'
+    WHEN s.total_revenue > 0 THEN 'Low Value'
+    ELSE 'No Purchase'
+  END AS value_segment,
+  CURRENT_TIMESTAMP() AS feature_created_at
+FROM 
+  user_session_stats s
+LEFT JOIN 
+  user_visit_pattern v USING (user_pseudo_id)
+WHERE 
+  s.total_sessions >= ${constants.MIN_SESSIONS_FOR_ML}
