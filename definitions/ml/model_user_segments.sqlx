@@ -1,0 +1,34 @@
+
+config {
+  type: "operations",
+  dataset: constants.ML_DATASET,
+  hasOutput: true,
+  description: "K-Means Clustering Modell für User-Segmentierung",
+  tags: ["ml", "ml_training"]
+}
+
+CREATE OR REPLACE MODEL ${self()}
+
+OPTIONS (
+  model_type = 'KMEANS',
+  num_clusters = ${dataform.projectConfig.vars.numClusters},
+  kmeans_init_method = 'KMEANS++',
+  standardize_features = TRUE,
+  max_iterations = 50,
+  min_rel_progress = 0.001,
+  warm_start = FALSE
+) AS
+
+SELECT
+  days_since_last_visit,
+  total_sessions,
+  active_days,
+  total_revenue,
+  total_purchases,
+  avg_engagement_score,
+  avg_pageviews_per_session,
+  engaged_session_rate,
+  view_to_cart_rate,
+  cart_to_purchase_rate
+FROM 
+  ${ref("int_user_features")}
